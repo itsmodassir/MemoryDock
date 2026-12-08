@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import NetFS
+import Network
 
 struct DiscoveredNetworkHost: Identifiable, Hashable, Sendable {
     let id: String
@@ -17,13 +18,18 @@ struct DiscoveredNetworkHost: Identifiable, Hashable, Sendable {
 final class NetworkDiscovery: NSObject, ObservableObject {
     @Published var hosts: [DiscoveredNetworkHost] = []
     @Published var isScanning = false
+    @Published var hasScanned = false
+    @Published var statusMessage: String?
 
     private var browsers: [NetServiceBrowser] = []
     private var resolvingServices: [NetService] = []
+    private var scanTask: Task<Void, Never>?
 
     func startScan() {
         stopScan()
         hosts = []
+        hasScanned = false
+        statusMessage = nil
         isScanning = true
 
         for type in ["_smb._tcp.", "_afpovertcp._tcp."] {
@@ -33,13 +39,29 @@ final class NetworkDiscovery: NSObject, ObservableObject {
             browsers.append(browser)
         }
 
-        Task {
-            try? await Task.sleep(for: .seconds(8))
+        scanTask = Task {
+            let gatewayIP = Self.detectDefaultGateway()
+            let lanHosts = await Self.probeLANFileShares(gatewayIP: gatewayIP)
+            for item in lanHosts {
+                if !hosts.contains(where: { $0.address == item.address || $0.id == item.id }) {
+                    hosts.append(item)
+                }
+            }
+
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
             stopScan()
+            hasScanned = true
+            if hosts.isEmpty {
+                let gwHint = gatewayIP.map { " (e.g. http://\($0))" } ?? ""
+                statusMessage = "No SMB/AFP shares found on your Wi-Fi. If using a router USB drive, enable Samba/SMB sharing in your router settings\(gwHint)."
+            }
         }
     }
 
     func stopScan() {
+        scanTask?.cancel()
+        scanTask = nil
         for b in browsers {
             b.stop()
         }
@@ -49,6 +71,135 @@ final class NetworkDiscovery: NSObject, ObservableObject {
         }
         resolvingServices.removeAll()
         isScanning = false
+    }
+
+    private static func detectDefaultGateway() -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/sbin/route")
+        process.arguments = ["-n", "get", "default"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        guard (try? process.run()) != nil else { return nil }
+        process.waitUntilExit()
+        let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        for line in out.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("gateway:") {
+                let ip = trimmed.replacingOccurrences(of: "gateway:", with: "").trimmingCharacters(in: .whitespaces)
+                if !ip.isEmpty { return ip }
+            }
+        }
+        return nil
+    }
+
+    private static func detectARPNeighbors() -> [String] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/arp")
+        process.arguments = ["-a"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        guard (try? process.run()) != nil else { return [] }
+        process.waitUntilExit()
+        let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        var ips: [String] = []
+        for line in out.components(separatedBy: .newlines) {
+            guard let openParen = line.firstIndex(of: "("),
+                  let closeParen = line.firstIndex(of: ")"),
+                  openParen < closeParen else { continue }
+            let ip = String(line[line.index(after: openParen)..<closeParen])
+            if ip.hasPrefix("224.") || ip.hasPrefix("239.") || ip.hasSuffix(".255") || ip == "255.255.255.255" {
+                continue
+            }
+            if !ips.contains(ip) {
+                ips.append(ip)
+            }
+        }
+        return ips
+    }
+
+    private static func probeLANFileShares(gatewayIP: String?) async -> [DiscoveredNetworkHost] {
+        var candidates = detectARPNeighbors()
+        if let gatewayIP, !candidates.contains(gatewayIP) {
+            candidates.insert(gatewayIP, at: 0)
+        }
+
+        return await withTaskGroup(of: [DiscoveredNetworkHost].self) { group in
+            for ip in candidates.prefix(32) {
+                group.addTask {
+                    var found: [DiscoveredNetworkHost] = []
+                    if await isTCPPortOpen(host: ip, port: 445, timeout: 1.2) {
+                        let label = (ip == gatewayIP) ? "Router USB / Gateway (\(ip))" : "LAN SMB Share (\(ip))"
+                        found.append(DiscoveredNetworkHost(
+                            id: "lan-smb-\(ip)",
+                            name: label,
+                            serviceType: "_smb._tcp.",
+                            address: "smb://\(ip)"
+                        ))
+                    }
+                    if await isTCPPortOpen(host: ip, port: 548, timeout: 1.2) {
+                        let label = (ip == gatewayIP) ? "Router AFP / Gateway (\(ip))" : "LAN AFP Share (\(ip))"
+                        found.append(DiscoveredNetworkHost(
+                            id: "lan-afp-\(ip)",
+                            name: label,
+                            serviceType: "_afpovertcp._tcp.",
+                            address: "afp://\(ip)"
+                        ))
+                    }
+                    return found
+                }
+            }
+
+            var results: [DiscoveredNetworkHost] = []
+            for await batch in group {
+                results.append(contentsOf: batch)
+            }
+            return results
+        }
+    }
+
+    private static func isTCPPortOpen(host: String, port: UInt16, timeout: Double) async -> Bool {
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return false }
+        final class Gate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var done = false
+            func tryComplete() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                if done { return false }
+                done = true
+                return true
+            }
+        }
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
+        let queue = DispatchQueue(label: "memorydock.lanprobe.\(host).\(port)")
+        let gate = Gate()
+        return await withCheckedContinuation { continuation in
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if gate.tryComplete() {
+                        connection.cancel()
+                        continuation.resume(returning: true)
+                    }
+                case .failed:
+                    if gate.tryComplete() {
+                        connection.cancel()
+                        continuation.resume(returning: false)
+                    }
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) {
+                if gate.tryComplete() {
+                    connection.cancel()
+                    continuation.resume(returning: false)
+                }
+            }
+        }
     }
 }
 

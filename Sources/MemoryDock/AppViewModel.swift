@@ -39,6 +39,9 @@ final class AppViewModel: ObservableObject {
     let networkDiscovery = NetworkDiscovery()
     let remoteServer = RemoteHostServer()
     let remoteClient = RemoteMacClient()
+    let iPhoneDiscovery = iPhoneDiscoveryManager()
+    let iPhoneWebRemote = iPhoneWebRemoteServer()
+    let phoneStorageBridge = PhoneStorageBridge()
     let downloadsRouter = DownloadsRouter()
 
     @Published var presetCloseUnpinnedApps = true

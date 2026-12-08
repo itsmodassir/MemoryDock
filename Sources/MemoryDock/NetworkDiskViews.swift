@@ -74,6 +74,11 @@ struct NetworkDiskSectionView: View {
                         }
                     }
                 }
+            } else if let statusMessage = discovery.statusMessage, !discovery.isScanning {
+                Divider()
+                Label(statusMessage, systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
             }
         }
         .padding(6)

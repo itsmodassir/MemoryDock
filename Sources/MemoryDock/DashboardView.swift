@@ -164,6 +164,8 @@ struct DashboardView: View {
             CloudStorageView(vm: vm)
         case .remote:
             RemoteMacView(server: vm.remoteServer, client: vm.remoteClient)
+        case .iphone:
+            iPhoneControlView(vm: vm, discovery: vm.iPhoneDiscovery, webRemote: vm.iPhoneWebRemote)
         case .profile:
             DeviceProfileView(vm: vm)
         }

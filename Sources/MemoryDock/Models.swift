@@ -120,6 +120,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case cache = "Cache Cleaner"
     case cloud = "Cloud Storage"
     case remote = "Remote Macs"
+    case iphone = "iPhone & Wi-Fi"
     case profile = "Device & Profile"
 
     var id: String { rawValue }
@@ -136,6 +137,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .cache: return "sparkles"
         case .cloud: return "icloud.fill"
         case .remote: return "laptopcomputer.and.iphone"
+        case .iphone: return "iphone.radiowaves.left.and.right"
         case .profile: return "person.crop.circle.fill"
         }
     }

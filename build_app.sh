@@ -44,6 +44,23 @@ cat > "$APP_OUT/Contents/Info.plist" << 'EOF'
     <true/>
     <key>NSAppleEventsUsageDescription</key>
     <string>MemoryDock uses Apple Events to list and close unused browser tabs in Chrome, Brave, and Safari.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>MemoryDock scans your local Wi-Fi network to discover SMB/AFP network drives, router USB shares, and Remote Macs.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_smb._tcp</string>
+        <string>_afpovertcp._tcp</string>
+        <string>_memorydock._tcp</string>
+        <string>_apple-mobdev2._tcp</string>
+        <string>_companion-link._tcp</string>
+    </array>
 </dict>
 </plist>
 EOF

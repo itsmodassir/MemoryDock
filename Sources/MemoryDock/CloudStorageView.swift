@@ -18,6 +18,8 @@ struct CloudStorageView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                PhoneStorageBridgeCard(bridge: vm.phoneStorageBridge)
+
                 GroupBox("iCloud Drive, Google Drive & OneDrive") {
                     VStack(alignment: .leading, spacing: 8) {
                         if vm.cloudMounts.isEmpty {
@@ -364,6 +366,90 @@ struct S3BucketBrowserSheet: View {
                 statusText = "Delete error: \(error.localizedDescription)"
                 isLoading = false
             }
+        }
+    }
+}
+
+private struct PhoneStorageBridgeCard: View {
+    @ObservedObject var bridge: PhoneStorageBridge
+
+    var body: some View {
+        GroupBox("Android & iPhone Storage Bridge (Wi-Fi & Cloud Tunnel)") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Toggle("Enable Phone Storage Bridge", isOn: Binding(
+                        get: { bridge.isRunning },
+                        set: { bridge.toggle($0) }
+                    ))
+                    Spacer()
+                    Text(bridge.statusText)
+                        .font(.caption)
+                        .foregroundStyle(bridge.isRunning ? .green : .secondary)
+                }
+
+                HStack(spacing: 8) {
+                    Text("Shared Folder:")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(bridge.sharedFolderPath)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button("Choose Mac / Cloud Folder...") {
+                        bridge.chooseFolder()
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                if bridge.isRunning, let shareURL = bridge.activeShareURLString {
+                    HStack(alignment: .top, spacing: 16) {
+                        if let qr = iPhoneWebRemoteServer.generateQRCode(from: shareURL) {
+                            Image(nsImage: qr)
+                                .interpolation(.none)
+                                .resizable()
+                                .frame(width: 120, height: 120)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Open on any Android or iPhone browser to upload & download files:")
+                                .font(.caption.bold())
+                            Text(shareURL)
+                                .font(.caption)
+                                .monospaced()
+                                .textSelection(.enabled)
+                            HStack(spacing: 8) {
+                                Text("PIN: **\(bridge.pin)**")
+                                    .font(.caption)
+                                Button("New PIN") {
+                                    bridge.regeneratePIN()
+                                }
+                                .buttonStyle(.bordered)
+
+                                if bridge.cloudTunnelURL == nil {
+                                    Button(bridge.isStartingTunnel ? "Starting Tunnel..." : "Start Cloud Tunnel (Internet)") {
+                                        bridge.startCloudTunnel()
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .disabled(bridge.isStartingTunnel)
+                                } else {
+                                    Button("Stop Cloud Tunnel", role: .destructive) {
+                                        bridge.stopCloudTunnel()
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                            if let log = bridge.lastTransferLog {
+                                Text(log)
+                                    .font(.caption)
+                                    .foregroundStyle(.blue)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(6)
         }
     }
 }
